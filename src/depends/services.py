@@ -354,12 +354,14 @@ async def get_price_service(
     photo_url_builder: Annotated[
         PhotoUrlBuilderProtocol, Depends(get_photo_url_builder)
     ],
+    photo_service: Annotated[PhotoService, Depends(get_photo_service)],
 ) -> PriceService:
     return PriceService(
         price_repository=price_repository,
         price_group_repository=price_group_repository,
         photo_repository=photo_repository,
         photo_url_builder=photo_url_builder,
+        photo_service=photo_service,
     )
 
 
@@ -376,6 +378,10 @@ async def get_horse_service(
         HorseOwnerRepositoryProtocol, Depends(get_horse_owner_repository)
     ],
     photo_repository: Annotated[PhotoRepositoryProtocol, Depends(get_photo_repository)],
+    photo_url_builder: Annotated[
+        PhotoUrlBuilderProtocol, Depends(get_photo_url_builder)
+    ],
+    photo_service: Annotated[PhotoService, Depends(get_photo_service)],
 ) -> HorseService:
     return HorseService(
         horse_repository=horse_repository,
@@ -384,6 +390,8 @@ async def get_horse_service(
         coat_color_repository=coat_color_repository,
         horse_owner_repository=horse_owner_repository,
         photo_repository=photo_repository,
+        photo_url_builder=photo_url_builder,
+        photo_service=photo_service,
     )
 
 
@@ -393,11 +401,13 @@ async def get_news_service(
     photo_url_builder: Annotated[
         PhotoUrlBuilderProtocol, Depends(get_photo_url_builder)
     ],
+    photo_service: Annotated[PhotoService, Depends(get_photo_service)],
 ) -> NewsService:
     return NewsService(
         news_repository=news_repository,
         photo_repository=photo_repository,
         photo_url_builder=photo_url_builder,
+        photo_service=photo_service,
     )
 
 

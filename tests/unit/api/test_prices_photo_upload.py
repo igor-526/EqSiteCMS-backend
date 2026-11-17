@@ -8,7 +8,7 @@ import pytest
 
 from core.entities.equestrian import EquestrianContext
 from core.entities.prices import Price
-from core.exceptions.base import ClientError
+from core.exceptions.base import ClientError, NotFoundError
 from core.schemas.photos import (
     PhotoBatchUploadResponseDto,
     PhotoOutShortDto,
@@ -16,6 +16,7 @@ from core.schemas.photos import (
 from core.schemas.prices import PricePhotosUploadDto
 from core.services.prices import PriceService
 from tests.unit.conftest import (
+    TEST_ADMIN_USER,
     TEST_EQUESTRIAN_CONTEXT,
     TEST_EQUESTRIAN_ID,
 )
@@ -169,6 +170,7 @@ async def test_upload_and_attach_photos_success(
         dto,
         filenames,
         equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        user=TEST_ADMIN_USER,
     )
 
     # Assert
@@ -228,6 +230,7 @@ async def test_upload_and_attach_photos_partial_success(
         dto,
         filenames,
         equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        user=TEST_ADMIN_USER,
     )
 
     # Assert
@@ -260,6 +263,7 @@ async def test_upload_and_attach_photos_full_failure(
         dto,
         filenames,
         equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        user=TEST_ADMIN_USER,
     )
 
     # Assert
@@ -283,12 +287,13 @@ async def test_upload_and_attach_photos_price_not_found(
     dto = PricePhotosUploadDto(files=files)
 
     # Act & Assert
-    with pytest.raises(ClientError, match="Цена не найдена"):
+    with pytest.raises(NotFoundError, match="Цена не найдена"):
         await price_service.upload_and_attach_photos(
             str(non_existent_id),
             dto,
             filenames,
             equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+            user=TEST_ADMIN_USER,
         )
 
     # Проверяем что PhotoService.create не вызывался
@@ -317,6 +322,7 @@ async def test_upload_and_attach_photos_with_metadata(
         dto,
         filenames,
         equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        user=TEST_ADMIN_USER,
     )
 
     # Assert
@@ -358,6 +364,7 @@ async def test_upload_and_attach_photos_mismatched_metadata_length(
         dto,
         filenames,
         equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        user=TEST_ADMIN_USER,
     )
 
     # Assert
@@ -422,6 +429,7 @@ async def test_upload_and_attach_photos_different_errors(
         dto,
         filenames,
         equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        user=TEST_ADMIN_USER,
     )
 
     # Assert
@@ -443,7 +451,7 @@ async def test_upload_and_attach_photos_wrong_tenant(
     fake_price_repository: FakePriceRepository,
     mock_photo_service: AsyncMock,
 ) -> None:
-    """Тест попытки загрузить к услуге другого tenant (403)."""
+    """Тест попытки загрузить к услуге другого tenant (404)."""
     # Arrange
     other_tenant_id = uuid4()
     other_price = Price(
@@ -461,12 +469,13 @@ async def test_upload_and_attach_photos_wrong_tenant(
     dto = PricePhotosUploadDto(files=files)
 
     # Act & Assert - попытка доступа с другим equestrian_context
-    with pytest.raises(ClientError, match="Цена не найдена"):
+    with pytest.raises(NotFoundError, match="Цена не найдена"):
         await price_service.upload_and_attach_photos(
             str(other_price.id),
             dto,
             filenames,
-            equestrian_context=TEST_EQUESTRIAN_CONTEXT,  # Другой tenant
+            equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+            user=TEST_ADMIN_USER,  # Другой tenant
         )
 
     # Проверяем что PhotoService.create не вызывался
@@ -500,4 +509,54 @@ async def test_upload_and_attach_photos_photo_service_not_initialized(
             dto,
             filenames,
             equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+            user=TEST_ADMIN_USER,
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_main", [False, True])
+@pytest.mark.parametrize("outcome", ["success", "partial", "all-invalid"])
+async def test_upload_preserves_existing_photos_and_main(
+    price_service,
+    test_price,
+    fake_price_repository,
+    mock_photo_service,
+    has_main: bool,
+    outcome: str,
+) -> None:
+    old_ids = [uuid4(), uuid4()]
+    relations = []
+    for index, photo_id in enumerate(old_ids):
+        relation = MagicMock()
+        relation.photo_id = photo_id
+        relation.is_main = has_main and index == 0
+        relations.append(relation)
+    fake_price_repository.photo_relations[test_price.id] = relations
+    create = mock_photo_service.create.side_effect
+
+    async def upload_with_failure(data, upload, *, equestrian_context):
+        if outcome == "all-invalid" or (
+            outcome == "partial" and upload.content == b"bad"
+        ):
+            raise ClientError("Invalid image format")
+        return await create(data, upload, equestrian_context=equestrian_context)
+
+    mock_photo_service.create.side_effect = upload_with_failure
+    result = await price_service.upload_and_attach_photos(
+        str(test_price.id),
+        PricePhotosUploadDto(files=[b"good", b"bad"]),
+        ["good.png", "bad.png"],
+        equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        user=TEST_ADMIN_USER,
+    )
+    actual = fake_price_repository.photo_relations[test_price.id]
+    assert [r.photo_id for r in actual] == old_ids + [p.id for p in result.photos]
+    assert [r.photo_id for r in actual if r.is_main] == (
+        old_ids[:1] if has_main else []
+    )
+    assert len(result.photos) == {"success": 2, "partial": 1, "all-invalid": 0}[outcome]
+    assert all(not p.is_main for p in result.photos)
+    if result.errors:
+        assert [e.index for e in result.errors] == (
+            [0, 1] if outcome == "all-invalid" else [1]
         )

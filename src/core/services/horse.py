@@ -905,15 +905,26 @@ class HorseService:
         if self.photo_repository is None:
             raise ClientError("PhotoRepository не инициализирован")
 
-        # Проверяем что horse существует и получаем текущий список фото
+        horse = await self.horse_repository.get_by_id(
+            horse_id, equestrian_id=equestrian_context.id
+        )
+        if horse is None or horse.equestrian_id != equestrian_context.id:
+            raise NotFoundError("Лошадь не найдена")
+
+        # Получаем текущий список фото
         horse_info = await self.horse_repository.get_horse_full_info_by_id(
             horse_id=horse_id, equestrian_id=equestrian_context.id
         )
         if horse_info is None:
-            raise ClientError("Лошадь не найдена")
+            raise NotFoundError("Лошадь не найдена")
 
         # Получаем текущий список фото
         current_photo_ids = [photo.id for photo in horse_info.photos]
+
+        main_photo_id = next(
+            (photo.id for photo in horse_info.photos if photo.is_main),
+            None,
+        )
 
         photos: list[PhotoOutShortDto] = []
         errors: list[PhotoBatchUploadErrorDto] = []
@@ -960,7 +971,7 @@ class HorseService:
                 await self.horse_repository.set_horse_photos(
                     horse_id,
                     current_photo_ids,
-                    main_photo_id=None,  # не меняем main
+                    main_photo_id=main_photo_id,
                     equestrian_id=equestrian_context.id,
                 )
 

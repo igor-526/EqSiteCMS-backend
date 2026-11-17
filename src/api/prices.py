@@ -311,13 +311,13 @@ async def update_price_photos(
     tags=["Price"],
     description=(
         "Batch upload фотографий и автоматическое присоединение к услуге "
-        "(Protected Write: 401 без auth, 403 не owner, 200 OK owner)"
+        "(Protected Write: 401 без auth, 403 без admin scope, 404 чужая/отсутствующая)"
     ),
 )
 async def upload_and_attach_photos_to_price(
     slug_or_id: str,
     price_service: Annotated[PriceService, Depends(get_price_service)],
-    _: Annotated[object, Depends(get_current_user)],
+    current_user: Annotated[UserOutDto, Depends(get_current_user)],
     equestrian_context: Annotated[
         EquestrianContext, Depends(get_protected_equestrian_context)
     ],
@@ -329,23 +329,23 @@ async def upload_and_attach_photos_to_price(
     ),
     names: list[str] | None = Form(
         None,
-        description="Опциональные названия фото (по индексу соответствуют files[])",
+        description="Опциональные названия фото (по индексу соответствуют files)",
     ),
     descriptions: list[str] | None = Form(
         None,
-        description="Опциональные описания фото (по индексу соответствуют files[])",
+        description="Опциональные описания фото (по индексу соответствуют files)",
     ),
 ) -> PhotoBatchUploadResponseDto:
     """Batch upload+attach endpoint для услуг.
 
     Multipart/form-data с полями:
-    - files[] — массив файлов (обязательно, 1-20 файлов)
-    - names[] — опциональные названия (по индексу)
-    - descriptions[] — опциональные описания (по индексу)
+    - files — массив файлов (обязательно, 1-20 файлов)
+    - names — опциональные названия (по индексу)
+    - descriptions — опциональные описания (по индексу)
 
     Возвращает PhotoBatchUploadResponseDto с photos[] и errors[] (partial success).
 
-    Access control: Protected Write (требует авторизацию и проверку owner).
+    Access control: Protected Write (требует авторизацию и проверку административного scope).
     """
     # Читаем содержимое файлов
     file_contents = []
@@ -364,5 +364,9 @@ async def upload_and_attach_photos_to_price(
 
     # Вызываем service method
     return await price_service.upload_and_attach_photos(
-        slug_or_id, data, filenames, equestrian_context=equestrian_context
+        slug_or_id,
+        data,
+        filenames,
+        equestrian_context=equestrian_context,
+        user=current_user,
     )

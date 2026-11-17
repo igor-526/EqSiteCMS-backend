@@ -9,6 +9,7 @@ if TYPE_CHECKING:
 from core.entities.base import _generate_slug
 from core.entities.equestrian import EquestrianContext
 from core.entities.prices import Price, PriceGroup
+from core.exceptions.auth import ForbiddenError
 from core.exceptions.base import ClientError, NotFoundError
 from core.protocols.media import PhotoUrlBuilderProtocol
 from core.protocols.repositories.photo_repository import PhotoRepositoryProtocol
@@ -701,11 +702,18 @@ class PriceService:
         filenames: list[str],
         *,
         equestrian_context: EquestrianContext,
+        user: UserOutDto,
     ) -> PhotoBatchUploadResponseDto:
         """Batch upload фотографий и автоматическое присоединение к услуге.
 
         Partial success mode: успешные файлы коммитятся, ошибочные в errors[].
         """
+        if not any(
+            scope.scope_name in {"ADMIN", "SUPERUSER", "DEVELOPER"}
+            for scope in user.scopes
+        ):
+            raise ForbiddenError("Недостаточно прав для выполнения операции")
+
         if self.photo_service is None:
             raise ClientError("PhotoService не инициализирован")
 
@@ -714,14 +722,19 @@ class PriceService:
         price = await self.price_repository.get_by_slug_or_id(
             parsed, equestrian_id=equestrian_context.id
         )
-        if price is None:
-            raise ClientError("Цена не найдена")
+        if price is None or price.equestrian_id != equestrian_context.id:
+            raise NotFoundError("Цена не найдена")
 
         # Получаем текущий список фото
         current_relations = await self.price_repository.get_price_photos(
             price.id, equestrian_id=equestrian_context.id
         )
         current_photo_ids = [relation.photo_id for relation in current_relations]
+
+        main_photo_id = next(
+            (relation.photo_id for relation in current_relations if relation.is_main),
+            None,
+        )
 
         photos: list[PhotoOutShortDto] = []
         errors: list[PhotoBatchUploadErrorDto] = []
@@ -768,7 +781,7 @@ class PriceService:
                 await self.price_repository.set_price_photos(
                     price.id,
                     photo_ids=current_photo_ids,
-                    main_photo_id=None,  # не меняем main
+                    main_photo_id=main_photo_id,
                     equestrian_id=equestrian_context.id,
                 )
 

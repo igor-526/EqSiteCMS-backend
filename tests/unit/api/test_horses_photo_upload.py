@@ -8,7 +8,7 @@ import pytest
 
 from core.entities.equestrian import EquestrianContext
 from core.entities.horse import Horse
-from core.exceptions.base import ClientError
+from core.exceptions.base import ClientError, NotFoundError
 from core.schemas.horses import HorsePhotosUploadDto
 from core.schemas.photos import (
     PhotoBatchUploadResponseDto,
@@ -260,7 +260,7 @@ async def test_upload_and_attach_photos_horse_not_found(
     dto = HorsePhotosUploadDto(files=files)
 
     # Act & Assert
-    with pytest.raises(ClientError, match="Лошадь не найдена"):
+    with pytest.raises(NotFoundError, match="Лошадь не найдена"):
         await horse_service.upload_and_attach_photos(
             non_existent_id,
             dto,
@@ -319,7 +319,7 @@ async def test_upload_and_attach_photos_wrong_tenant(
     fake_horse_repository: FakeHorseRepository,
     mock_photo_service: AsyncMock,
 ) -> None:
-    """Тест попытки загрузить к лошади другого tenant (403)."""
+    """Тест попытки загрузить к лошади другого tenant (404)."""
     # Arrange
     other_tenant_id = uuid4()
     other_horse = Horse(
@@ -335,7 +335,7 @@ async def test_upload_and_attach_photos_wrong_tenant(
     dto = HorsePhotosUploadDto(files=files)
 
     # Act & Assert - попытка доступа с другим equestrian_context
-    with pytest.raises(ClientError, match="Лошадь не найдена"):
+    with pytest.raises(NotFoundError, match="Лошадь не найдена"):
         await horse_service.upload_and_attach_photos(
             other_horse.id,
             dto,
@@ -413,4 +413,53 @@ async def test_upload_and_attach_photos_photo_service_not_initialized(
             filenames,
             equestrian_context=TEST_EQUESTRIAN_CONTEXT,
             user=TEST_ADMIN_USER,
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_main", [False, True])
+@pytest.mark.parametrize("outcome", ["success", "partial", "all-invalid"])
+async def test_upload_preserves_existing_photos_and_main(
+    horse_service,
+    test_horse,
+    fake_horse_repository,
+    mock_photo_service,
+    has_main: bool,
+    outcome: str,
+) -> None:
+    old_ids = [uuid4(), uuid4()]
+    relations = []
+    for index, photo_id in enumerate(old_ids):
+        relation = MagicMock()
+        relation.photo_id = photo_id
+        relation.is_main = has_main and index == 0
+        relations.append(relation)
+    fake_horse_repository.photo_relations[test_horse.id] = relations
+    create = mock_photo_service.create.side_effect
+
+    async def upload_with_failure(data, upload, *, equestrian_context):
+        if outcome == "all-invalid" or (
+            outcome == "partial" and upload.content == b"bad"
+        ):
+            raise ClientError("Invalid image format")
+        return await create(data, upload, equestrian_context=equestrian_context)
+
+    mock_photo_service.create.side_effect = upload_with_failure
+    result = await horse_service.upload_and_attach_photos(
+        test_horse.id,
+        HorsePhotosUploadDto(files=[b"good", b"bad"]),
+        ["good.png", "bad.png"],
+        equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        user=TEST_ADMIN_USER,
+    )
+    actual = fake_horse_repository.photo_relations[test_horse.id]
+    assert [r.photo_id for r in actual] == old_ids + [p.id for p in result.photos]
+    assert [r.photo_id for r in actual if r.is_main] == (
+        old_ids[:1] if has_main else []
+    )
+    assert len(result.photos) == {"success": 2, "partial": 1, "all-invalid": 0}[outcome]
+    assert all(not p.is_main for p in result.photos)
+    if result.errors:
+        assert [e.index for e in result.errors] == (
+            [0, 1] if outcome == "all-invalid" else [1]
         )

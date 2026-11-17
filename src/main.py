@@ -179,7 +179,11 @@ def tenant_not_found_handler(_: Request, exc: TenantNotFound) -> JSONResponse:
 
 @app.exception_handler(InvalidCredentials)
 def invalid_token_error_handler(_: Request, exc: InvalidCredentials) -> JSONResponse:
-    return JSONResponse({"detail": str(exc)}, status_code=401)
+    return JSONResponse(
+        {"detail": str(exc)},
+        status_code=401,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 @app.exception_handler(InvalidServiceKey)

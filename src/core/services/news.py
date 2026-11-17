@@ -291,14 +291,19 @@ class NewsService:
         news = await self.news_repository.get_by_id(
             news_id, equestrian_id=equestrian_context.id
         )
-        if news is None:
-            raise ClientError("Новость не найдена")
+        if news is None or news.equestrian_id != equestrian_context.id:
+            raise NotFoundError("Новость не найдена")
 
         # Получаем текущий список фото
         current_relations = await self.news_repository.get_news_photos(
             news.id, equestrian_id=equestrian_context.id
         )
         current_photo_ids = [relation.photo_id for relation in current_relations]
+
+        main_photo_id = next(
+            (relation.photo_id for relation in current_relations if relation.is_main),
+            None,
+        )
 
         photos: list[PhotoOutShortDto] = []
         errors: list[PhotoBatchUploadErrorDto] = []
@@ -345,7 +350,7 @@ class NewsService:
                 await self.news_repository.set_news_photos(
                     news.id,
                     photo_ids=current_photo_ids,
-                    main_photo_id=None,  # не меняем main
+                    main_photo_id=main_photo_id,
                     equestrian_id=equestrian_context.id,
                 )
 
