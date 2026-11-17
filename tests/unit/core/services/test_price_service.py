@@ -747,3 +747,118 @@ async def test_price_service_uc30_has_no_fastapi_or_settings_dependency() -> Non
     module_source = inspect.getsource(prices_module)
     assert "fastapi" not in module_source
     assert "from settings import settings" not in module_source
+
+
+@pytest.mark.parametrize("description", ["", "  ", " \t\n ", " Текст ", "x" * 511])
+async def test_create_pd01_pd03_normalizes_optional_description(
+    description: str,
+) -> None:
+    service, repo, *_ = make_service()
+    result = await service.create(
+        PriceCreateDto(name="Price", description=description),
+        equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+    )
+    assert result.description == description.strip()
+    assert repo.by_id[result.id].description == description.strip()
+    assert [name for name, _ in repo.calls].count("create") == 1
+
+
+@pytest.mark.parametrize("by_uuid", [False, True])
+@pytest.mark.parametrize(
+    "description", ["", " \t\n ", " Текст ", " " + "x" * 511 + " "]
+)
+async def test_update_pd01_pd03_normalizes_description_and_preserves_other_fields(
+    by_uuid: bool,
+    description: str,
+) -> None:
+    service, repo, *_ = make_service()
+    price = repo.add(make_price())
+    before = price.model_dump()
+    result = await service.update(
+        str(price.id) if by_uuid else price.slug or "",
+        PriceUpdateDto(description=description),
+        equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+    )
+    assert result.model_dump() == {**before, "description": description.strip()}
+    assert repo.by_id[price.id].description == description.strip()
+    assert [name for name, _ in repo.calls] == ["get_by_slug_or_id", "update"]
+
+
+@pytest.mark.parametrize("fields", [{}, {"description": None}])
+async def test_create_pd02_omitted_or_null_description(fields: dict[str, Any]) -> None:
+    service, repo, *_ = make_service()
+    result = await service.create(
+        PriceCreateDto(name="Price", **fields),
+        equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+    )
+    assert result.description is None
+    assert repo.by_id[result.id].description is None
+
+
+@pytest.mark.parametrize("fields", [{}, {"description": None}])
+async def test_update_pd02_omitted_or_null_keeps_description(
+    fields: dict[str, Any],
+) -> None:
+    service, repo, *_ = make_service()
+    price = repo.add(make_price())
+    result = await service.update(
+        price.slug or "",
+        PriceUpdateDto(page_data="<p>Changed</p>", **fields),
+        equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+    )
+    assert result.description == "Desc"
+    assert result.page_data == "<p>Changed</p>"
+    assert [name for name, _ in repo.calls] == ["get_by_slug_or_id", "update"]
+
+
+@pytest.mark.parametrize("fields", [{}, {"description": None}])
+async def test_update_pd02_empty_or_null_only_has_no_write(
+    fields: dict[str, Any],
+) -> None:
+    service, repo, *_ = make_service()
+    price = repo.add(make_price())
+    before = price.model_dump()
+    with pytest.raises(ClientError, match="Нет данных для обновления"):
+        await service.update(
+            str(price.id),
+            PriceUpdateDto(**fields),
+            equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+        )
+    assert price.model_dump() == before
+    assert [name for name, _ in repo.calls] == ["get_by_slug_or_id"]
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"description": " " + "x" * 512 + " "},
+        {"name": " \t "},
+        {"slug": " \t "},
+        {"page_data": " \t "},
+        {"page_data": "<script>alert(1)</script>"},
+    ],
+)
+async def test_pd03_pd04_invalid_values_do_not_write_or_mutate(
+    operation: str,
+    fields: dict[str, Any],
+) -> None:
+    service, repo, *_ = make_service()
+    price = repo.add(make_price())
+    before = price.model_dump()
+    with pytest.raises(ClientError):
+        if operation == "create":
+            await service.create(
+                PriceCreateDto(**{"name": "New", **fields}),
+                equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+            )
+        else:
+            await service.update(
+                str(price.id),
+                PriceUpdateDto(**fields),
+                equestrian_context=TEST_EQUESTRIAN_CONTEXT,
+            )
+    assert price.model_dump() == before
+    assert [name for name, _ in repo.calls] == (
+        [] if operation == "create" else ["get_by_slug_or_id"]
+    )

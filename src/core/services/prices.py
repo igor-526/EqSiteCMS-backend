@@ -318,13 +318,18 @@ class PriceService:
         return normalized
 
     def _validate_optional_text(
-        self, *, field: str, value: str | None, max_length: int | None = None
+        self,
+        *,
+        field: str,
+        value: str | None,
+        max_length: int | None = None,
+        allow_empty: bool = False,
     ) -> str | None:
         if value is None:
             return None
 
         normalized = value.strip()
-        if not normalized:
+        if not normalized and not allow_empty:
             raise ClientError(f"{field} не может быть пустым")
         if max_length is not None and len(normalized) > max_length:
             raise ClientError(f"{field} не может быть длиннее {max_length} символов")
@@ -349,6 +354,7 @@ class PriceService:
                 field="Описание цены",
                 value=data["description"],
                 max_length=PRICE_DESCRIPTION_MAX_LENGTH,
+                allow_empty=True,
             )
         if "page_data" in data:
             data["page_data"] = self._validate_optional_text(
