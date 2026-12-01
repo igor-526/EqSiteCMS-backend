@@ -6,6 +6,8 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from core.protocols.callback_privacy import is_callback_path
+
 # GET-пути, требующие cookie-авторизации (CMS-only).
 # При добавлении нового защищённого GET-эндпоинта — добавить путь сюда.
 _PROTECTED_GET_PATH_PREFIXES: tuple[str, ...] = (
@@ -42,6 +44,8 @@ def _is_protected_request(
         return True
 
     if effective_method == "GET":
+        if is_callback_path(path):
+            return path != "/api/callback_requests/statuses"
         return any(path.startswith(prefix) for prefix in _PROTECTED_GET_PATH_PREFIXES)
 
     return False

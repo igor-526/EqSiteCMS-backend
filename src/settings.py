@@ -1,4 +1,4 @@
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,6 +51,42 @@ class Settings(BaseSettings):
 
     # Service key for microservices auth
     service_key: str = Field(default="", alias="SERVICE_KEY")
+
+    # Dedicated backend→RF peer, never SERVICE_KEY/public tenant selector.
+    callback_service_url: str = Field(default="", alias="CALLBACK_SERVICE_URL")
+    callback_peer_service_key: SecretStr = Field(
+        default=SecretStr(""), alias="CALLBACK_PEER_SERVICE_KEY", repr=False
+    )
+    callback_peer_timeout: float = Field(
+        default=4.0, alias="CALLBACK_PEER_TIMEOUT", gt=0, le=4
+    )
+
+    # Dedicated RF→backend notify. Empty configuration disables access.
+    callback_notify_service_key: SecretStr = Field(
+        default=SecretStr(""), alias="CALLBACK_NOTIFY_SERVICE_KEY", repr=False
+    )
+    callback_notify_allowed_cidrs: str = Field(
+        default="", alias="CALLBACK_NOTIFY_ALLOWED_CIDRS", repr=False
+    )
+    trusted_proxy_cidrs: str = Field(
+        default="", alias="TRUSTED_PROXY_CIDRS", repr=False
+    )
+
+    @model_validator(mode="after")
+    def validate_callback_notify(self) -> "Settings":
+        from utils.callback_ip import networks
+
+        networks(self.trusted_proxy_cidrs)
+        allowed = networks(self.callback_notify_allowed_cidrs)
+        key = self.callback_notify_service_key.get_secret_value()
+        if bool(allowed) != bool(key):
+            raise ValueError("Incomplete callback notify configuration")
+        if key and key in (
+            self.service_key,
+            self.callback_peer_service_key.get_secret_value(),
+        ):
+            raise ValueError("Callback notify requires dedicated credentials")
+        return self
 
     # Email Service
     email_service_url: str = Field(

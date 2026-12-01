@@ -5,6 +5,8 @@ from typing import Annotated
 
 from fastapi import Cookie, Depends, Header
 
+from clients.callback_service.client import CallbackServiceClient
+from core.protocols.callback_service import CallbackServiceClientProtocol
 from clients.email_service.client import EmailServiceClient
 from clients.notification_service.client import NotificationServiceClient
 from clients.seo_service.client import SeoServiceClient
@@ -14,7 +16,6 @@ from core.entities.equestrian import EquestrianContext
 from core.exceptions.auth import InvalidCredentials
 from core.exceptions.base import ClientError
 from core.exceptions.tenant import TenantNotFound
-from core.protocols import CallbackRequestEventPublisherProtocol
 from core.protocols.email_service import EmailServiceClientProtocol
 from core.protocols.media import (
     MediaStorageProtocol,
@@ -25,7 +26,6 @@ from core.protocols.notification_service import NotificationServiceClientProtoco
 from core.protocols.repositories import (
     BreedGroupRepositoryProtocol,
     BreedRepositoryProtocol,
-    CallbackRequestRepositoryProtocol,
     CoatColorRepositoryProtocol,
     EquestrianRepositoryProtocol,
     HorseOwnerRepositoryProtocol,
@@ -66,11 +66,9 @@ from core.services.user_management import UserManagementService
 from core.services.users import UserService
 from core.services.vk_proxy import VkProxyService
 from core.services.yandex_proxy import YandexProxyService
-from depends.publishers import get_callback_request_event_publisher
 from depends.repositories import (
     get_breed_group_repository,
     get_breed_repository,
-    get_callback_request_repository,
     get_coat_color_repository,
     get_equestrian_repository,
     get_horse_children_repository,
@@ -453,19 +451,21 @@ async def get_user_management_service(
     )
 
 
+async def get_callback_service_client() -> CallbackServiceClientProtocol:
+    return CallbackServiceClient(
+        base_url=settings.callback_service_url,
+        service_key=settings.callback_peer_service_key.get_secret_value(),
+        timeout=settings.callback_peer_timeout,
+        production=settings.environment.lower() == "production",
+    )
+
+
 async def get_callback_request_service(
-    callback_request_event_publisher: Annotated[
-        CallbackRequestEventPublisherProtocol,
-        Depends(get_callback_request_event_publisher),
-    ],
-    repository: Annotated[
-        CallbackRequestRepositoryProtocol, Depends(get_callback_request_repository)
+    client: Annotated[
+        CallbackServiceClientProtocol, Depends(get_callback_service_client)
     ],
 ) -> CallbackRequestService:
-    return CallbackRequestService(
-        callback_request_event_publisher=callback_request_event_publisher,
-        repository=repository,
-    )
+    return CallbackRequestService(client)
 
 
 async def get_ya_metrica_service_client() -> YaMetricaServiceClientProtocol:

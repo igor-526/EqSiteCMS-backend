@@ -59,6 +59,18 @@ VK_OWNER_WRITE = {
 def classify(method: str, path: str) -> AccessRule:
     key = (method, path)
     tests = "tests/unit/api; tests/unit/depends/test_auth_dependencies.py"
+    if key == ("POST", "/api/service/callback_requests/notify"):
+        return AccessRule(
+            "protected IP service write",
+            "callback peer; not CMS roles",
+            "none; dedicated X-Service-Key",
+            "source IP before key before DTO",
+            "403 foreign IP; 401 missing key",
+            "202 after PubAck; 401 invalid key",
+            "403 foreign IP before body",
+            "422 closed DTO; 503 unconfirmed publish",
+            "tests/unit/api/test_callback_notify.py",
+        )
     if path == "/health":
         return AccessRule(
             "public health",
@@ -189,9 +201,29 @@ def classify(method: str, path: str) -> AccessRule:
             "tests/unit/api/test_yandex_proxy_api.py",
         )
     if key == ("GET", "/api/callback_requests/statuses"):
-        return AccessRule("public read", "all", "N/A", "N/A", "200", "200", "N/A", "N/A", "tests/unit/api/test_callback_requests_api.py")
+        return AccessRule(
+            "public read",
+            "all",
+            "N/A",
+            "N/A",
+            "200",
+            "200",
+            "N/A",
+            "N/A",
+            "tests/unit/api/test_callback_requests_api.py",
+        )
     if method == "GET" and path.startswith("/api/callback_requests"):
-        return AccessRule("protected GET exception", "ADMIN or SUPERUSER", "actor cookie", "tenant scoped", "401", "200; other role 403", "404/non-disclosing", "422 malformed", "tests/unit/api/test_callback_requests_api.py")
+        return AccessRule(
+            "protected GET exception",
+            "ADMIN or SUPERUSER",
+            "actor cookie",
+            "tenant scoped",
+            "401",
+            "200; other role 403",
+            "404/non-disclosing",
+            "422 malformed",
+            "tests/unit/api/test_callback_requests_api.py",
+        )
     if key in SERVICE_ROUTES:
         return AccessRule(
             "service API",
@@ -201,11 +233,25 @@ def classify(method: str, path: str) -> AccessRule:
             "401",
             "200 with X-Service-Key",
             "401",
-            "400 malformed",
-            "tests/unit/api/test_callback_requests_api.py" if "callback_requests" in path else "tests/unit/api/test_service_users_api.py",
+            "422 structural; delivery false 422"
+            if "callback_requests" in path
+            else "400 malformed",
+            "tests/unit/api/test_callback_requests_api.py"
+            if "callback_requests" in path
+            else "tests/unit/api/test_service_users_api.py",
         )
     if key == ("POST", "/api/callback_requests"):
-        return AccessRule("public write exception", "anonymous/authenticated", "X-Equestrian-Service-Key or CMS cookie", "tenant scoped", "201; missing/invalid selector 401", "201", "tenant isolated", "422 structural", "tests/unit/api/test_callback_requests_api.py")
+        return AccessRule(
+            "disabled legacy public write",
+            "all",
+            "not evaluated",
+            "no intake/storage",
+            "410 before body",
+            "410 before body",
+            "N/A",
+            "body not parsed; no redirect/fallback",
+            "tests/unit/api/test_callback_requests_api.py",
+        )
     if key in EMAIL_OWNER:
         success = "201" if method == "POST" else ("200" if method == "PATCH" else "204")
         return AccessRule(
@@ -321,13 +367,20 @@ def classify(method: str, path: str) -> AccessRule:
             tests,
         )
     if method == "GET" and path in {
-        "/api/news", "/api/news/by-slug/{slug}", "/api/news/{news_id}"
+        "/api/news",
+        "/api/news/by-slug/{slug}",
+        "/api/news/{news_id}",
     }:
         return AccessRule(
-            "public read", "all", "X-Equestrian-Service-Key (required even with cookie)",
-            "tenant scoped; published and not deleted", "200/404; missing/invalid selector 401",
-            "same public contract; no privileged bypass", "404 detail; excluded from list",
-            "422 structural", "tests/unit/api/test_news_access.py",
+            "public read",
+            "all",
+            "X-Equestrian-Service-Key (required even with cookie)",
+            "tenant scoped; published and not deleted",
+            "200/404; missing/invalid selector 401",
+            "same public contract; no privileged bypass",
+            "404 detail; excluded from list",
+            "422 structural",
+            "tests/unit/api/test_news_access.py",
         )
     if path == "/api/news-cms" or (
         method in {"POST", "PATCH", "DELETE"}
@@ -336,10 +389,14 @@ def classify(method: str, path: str) -> AccessRule:
         success = {"GET": "200", "POST": "201", "PATCH": "200", "DELETE": "204"}[method]
         return AccessRule(
             "protected GET exception" if method == "GET" else "protected write",
-            "SUPERUSER or ADMIN or DEVELOPER", "CMS cookie tenant", "tenant scoped",
-            "401", success + "; no scope 403; invalid context 401",
+            "SUPERUSER or ADMIN or DEVELOPER",
+            "CMS cookie tenant",
+            "tenant scoped",
+            "401",
+            success + "; no scope 403; invalid context 401",
             "400 missing/foreign write; excluded from CMS list",
-            "400 business; 422 structural", "tests/unit/api/test_news_access.py",
+            "400 business; 422 structural",
+            "tests/unit/api/test_news_access.py",
         )
     if method == "GET" and path.startswith(PROTECTED_GET_PREFIXES):
         return AccessRule(

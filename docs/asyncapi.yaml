@@ -9,7 +9,9 @@ servers:
     protocol: nats
 channels:
   events.site.callback.requested:
-    description: Callback request created by the main backend.
+    description: Callback request committed in callback-service and relayed after protected HTTP notify.
+    x-http-notify: POST /api/service/callback_requests/notify
+    x-message-id: HTTP event_id becomes Nats-Msg-Id only; PubAck including duplicate permits HTTP 202.
     x-jetstream-stream: SITE_EVENTS
     publish:
       operationId: publishCallbackRequested

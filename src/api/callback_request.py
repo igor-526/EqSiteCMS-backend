@@ -2,11 +2,10 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
 
-from core.entities.equestrian import EquestrianContext
 from core.schemas.callbackrequest import (
-    CallbackRequestCreateDto,
     CallbackRequestDeliveryInDto,
     CallbackRequestOutDto,
     CallbackRequestPageOutDto,
@@ -21,7 +20,6 @@ from core.services.callback_request import CallbackRequestService
 from depends.services import (
     get_callback_request_service,
     get_current_user,
-    get_read_equestrian_context,
     get_service_context,
 )
 
@@ -29,17 +27,14 @@ router = APIRouter()
 service_router = APIRouter()
 
 
-@router.post(
-    "", response_model=CallbackRequestOutDto, status_code=status.HTTP_201_CREATED
-)
-async def create_callback_request(
-    data: CallbackRequestCreateDto,
-    equestrian_context: Annotated[
-        EquestrianContext, Depends(get_read_equestrian_context)
-    ],
-    service: Annotated[CallbackRequestService, Depends(get_callback_request_service)],
-) -> CallbackRequestOutDto:
-    return await service.create(data=data, equestrian_context=equestrian_context)
+@router.post("", status_code=410, deprecated=True)
+async def create_callback_request() -> JSONResponse:
+    # No body/dependencies: even malformed JSON must never reach intake/storage.
+    return JSONResponse(
+        {"detail": "Callback intake moved to callback-service"},
+        status_code=410,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/statuses", response_model=list[CallbackRequestStatusOutDto])

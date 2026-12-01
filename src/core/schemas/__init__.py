@@ -1,3 +1,4 @@
+from .callback_notify import CallbackNotifyAcceptedDto, CallbackNotifyInDto
 from .breeds import BreedCreateDto, BreedOutDto, BreedOutWithPageDataDto, BreedUpdateDto
 from .coat_color import (
     CoatColorCreateDto,
@@ -59,6 +60,8 @@ from .users import UserOutDto
 from .callbackrequest import CallbackRequestOutDto, CallbackRequestCreateDto
 
 __all__ = [
+    "CallbackNotifyAcceptedDto",
+    "CallbackNotifyInDto",
     "UserOutDto",
     "SiteSettingOutDto",
     "SiteSettingSimpleOutDto",

@@ -78,6 +78,7 @@ def test_before_send_removes_credentials_and_body() -> None:
         "extra": {"smtp_password": "secret", "safe": "value"},
     }
     sanitized = sentry_module.before_send(event, {})
+    assert sanitized is not None
     assert sanitized["request"]["headers"] == {
         "Authorization": "[Filtered]",
         "Cookie": "[Filtered]",

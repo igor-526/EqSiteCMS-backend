@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import ConfigDict, Field
@@ -51,7 +52,7 @@ class CallbackRequestSpamInDto(BaseSchema):
 
 class CallbackRequestDeliveryInDto(BaseSchema):
     model_config = ConfigDict(extra="forbid")
-    notifications_delivered: bool
+    notifications_delivered: Literal[True]
 
 
 class CallbackRequestSortField(StrEnum):
@@ -69,3 +70,17 @@ class CallbackRequestPageOutDto(BaseSchema):
     total: int
     limit: int
     offset: int
+
+
+class CallbackRequestQueryDto(BaseSchema):
+    statuses: list[int] | None = None
+    spam: list[bool] | None = None
+    created_from: datetime | None = None
+    created_to: datetime | None = None
+    name: str | None = None
+    phone: str | None = None
+    comment: str | None = None
+    sort_by: str = "status"
+    direction: str = "asc"
+    limit: int = 50
+    offset: int = 0

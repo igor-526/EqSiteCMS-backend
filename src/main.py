@@ -31,6 +31,7 @@ from api import (
     vks_router,
     yandex_router,
 )
+from api.callback_notify import router as callback_notify_router
 from containers import container
 from core.exceptions.auth import ForbiddenError, InvalidCredentials, InvalidServiceKey
 from core.exceptions.base import (
@@ -44,9 +45,11 @@ from core.exceptions.email_proxy import (
     EmailServiceResponseError,
 )
 from core.exceptions.tenant import TenantNotFound
+from core.protocols.callback_service import CallbackPeerError
 from core.protocols.seo_service import SeoQueueUnavailableError
 from core.middleware.cors import SplitCORSMiddleware
 from settings import settings
+from utils.callback_privacy import CallbackPrivacyFastAPI
 from utils.configure_logger import configure_logger
 from utils.configure_sentry import configure_sentry
 from utils.observability import start_metrics_runtime
@@ -74,7 +77,8 @@ async def lifespan(_: FastAPI):
         await nats_client.close()
 
 
-app = FastAPI(
+app = CallbackPrivacyFastAPI(
+    callback_cms_origins=settings.cms_cors_origins,
     title=settings.swagger_title,
     debug=settings.debug,
     lifespan=lifespan,
@@ -117,6 +121,11 @@ service_router.include_router(
     prefix="/callback_requests",
     tags=["Service Callback Requests"],
 )
+service_router.include_router(
+    callback_notify_router,
+    prefix="/callback_requests",
+    tags=["Service Callback Requests"],
+)
 app.include_router(service_router)
 app.include_router(user_management_router)
 
@@ -130,6 +139,15 @@ app.add_middleware(
     SplitCORSMiddleware,
     cms_origins=settings.cms_cors_origins,
 )
+
+
+@app.exception_handler(CallbackPeerError)
+def callback_peer_error_handler(_: Request, exc: CallbackPeerError) -> JSONResponse:
+    return JSONResponse(
+        {"detail": str(exc)},
+        status_code=exc.status_code,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.exception_handler(EmailConfirmationQueueError)
@@ -200,6 +218,7 @@ def validation_error_handler(
     status_code = (
         422
         if request.url.path.startswith("/api/callback_requests")
+        or request.url.path.startswith("/api/service/callback_requests")
         or any(
             error.get("loc", [None])[0] == "path"
             or (
@@ -263,4 +282,5 @@ if __name__ == "__main__":
         host="0.0.0.0",
         reload=settings.debug,
         workers=settings.workers,
+        proxy_headers=False,
     )

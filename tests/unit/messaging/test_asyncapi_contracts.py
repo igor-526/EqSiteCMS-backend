@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 import yaml
 from pydantic import ValidationError
+from nats.js.api import PubAck
 
 from clients.nats.client import NatsJetstreamClient
 from clients.nats.publisher import CallbackRequestEventPublisher
@@ -16,8 +17,9 @@ class RecordingNatsClient:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
-    async def publish(self, **kwargs: Any) -> None:
+    async def publish(self, **kwargs: Any) -> PubAck:
         self.calls.append(kwargs)
+        return PubAck(stream="SITE_EVENTS", seq=1)
 
 
 def _find_backend_root(start: Path) -> Path:

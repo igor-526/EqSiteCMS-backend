@@ -322,12 +322,12 @@ def test_callback_preflight_rejects_unknown_headers_without_acao(
     assert "access-control-allow-origin" not in response.headers
 
 
-def test_callback_get_preflight_uses_public_get_policy(
+def test_callback_contact_get_preflight_is_protected(
     cors_contract_client: TestClient,
 ) -> None:
     response = _preflight(cors_contract_client, method="GET")
-    assert response.status_code == 200
-    assert response.headers["access-control-allow-methods"] == "GET, OPTIONS"
+    assert response.status_code == 400
+    assert "access-control-allow-origin" not in response.headers
 
 
 @pytest.mark.parametrize("method", ["PATCH", "DELETE", "PUT"])
