@@ -213,6 +213,10 @@ async def test_ack_is_awaited(notify, body):
         ("::ffff:127.0.0.1", None, "", "127.0.0.1"),
         ("127.0.0.1", "192.0.2.1, 10.0.0.1", "127.0.0.1/32,10.0.0.1/32", "192.0.2.1"),
         ("127.0.0.1", None, "127.0.0.1/32", "127.0.0.1"),
+        ("127.0.0.1", "192.0.2.1, 192.0.2.2", "127.0.0.1/32", "192.0.2.2"),
+        ("127.0.0.1", "::ffff:192.0.2.1", "127.0.0.1/32", "192.0.2.1"),
+        ("::1", "2001:db8::1, ::1", "::1/128", "2001:db8::1"),
+        ("192.0.2.1", "unknown,", "127.0.0.1/32", "192.0.2.1"),
     ],
 )
 def test_resolver(peer, xff, trusted, expected):
@@ -228,8 +232,15 @@ def test_resolver(peer, xff, trusted, expected):
         [(b"x-forwarded-for", b"192.0.2.1,")],
         [(b"x-forwarded-for", b"unknown")],
         [(b"x-forwarded-for", b"192.0.2.1"), (b"x-forwarded-for", b"192.0.2.2")],
-        [(b"forwarded", b"for=192.0.2.1")],
-        [(b"x-real-ip", b"192.0.2.1")],
+        [(b"x-forwarded-for", b"192.0.2.1"), (b"x-forwarded-for", b"192.0.2.1")],
+        [(b"x-forwarded-for", b"")],
+        [(b"x-forwarded-for", b"_hidden, 192.0.2.1")],
+        [(b"x-forwarded-for", b"unknown, 192.0.2.1")],
+        [(b"x-forwarded-for", b"192.0.2.1:80")],
+        [(b"x-forwarded-for", b"[2001:db8::1]:80")],
+        [(b"x-forwarded-for", b"fe80::1%eth0")],
+        [(b"x-forwarded-for", b"192.0.2.1,,127.0.0.1")],
+        [(b"x-forwarded-for", b"127.0.0.1, ::ffff:127.0.0.1")],
     ],
 )
 def test_ambiguous_proxy_denied(headers):
@@ -270,8 +281,25 @@ def test_incomplete_or_reused_credentials_rejected(kwargs):
         Settings(**kwargs)
 
 
-async def test_denied_peer_does_not_read_asgi_body(notify, monkeypatch):
+@pytest.mark.parametrize(
+    "xff,keys,expected",
+    [
+        ("192.0.2.2", [], 403),
+        ("192.0.2.2", [(b"x-service-key", KEY.encode())], 403),
+        ("192.0.2.1, 192.0.2.2", [(b"x-service-key", KEY.encode())], 403),
+        ("192.0.2.1", [], 401),
+        ("192.0.2.1", [(b"x-service-key", b"wrong")], 401),
+        ("192.0.2.1", [(b"x-service-key", KEY.encode())] * 2, 401),
+        ("unknown", [(b"x-service-key", KEY.encode())], 403),
+    ],
+)
+@pytest.mark.parametrize("peer", ["127.0.0.1", "192.0.2.2"])
+async def test_denied_peer_does_not_read_asgi_body(
+    notify, monkeypatch, xff, keys, expected, peer
+):
+    _, nats = notify
     monkeypatch.setattr(settings, "callback_notify_allowed_cidrs", "192.0.2.1/32")
+    monkeypatch.setattr(settings, "trusted_proxy_cidrs", "127.0.0.1/32")
     messages = []
 
     async def receive():
@@ -291,14 +319,22 @@ async def test_denied_peer_does_not_read_asgi_body(notify, monkeypatch):
             "raw_path": PATH.encode(),
             "query_string": b"",
             "root_path": "",
-            "client": ("127.0.0.1", 1),
+            "client": (peer, 1),
             "server": ("localhost", 80),
-            "headers": [(b"content-type", b"application/json")],
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"x-forwarded-for", xff.encode()),
+                (b"x-real-ip", b"192.0.2.1"),
+                (b"authorization", b"Bearer admin"),
+                (b"cookie", b"access_token=admin"),
+                *keys,
+            ],
         },
         receive,
         send,
     )
-    assert messages[0]["status"] == 403
+    assert messages[0]["status"] == (expected if peer == "127.0.0.1" else 403)
+    nats.publish.assert_not_awaited()
 
 
 def test_native_socket_and_explicit_trusted_proxy(body):
@@ -363,18 +399,46 @@ uvicorn.run(app, fd=int(sys.argv[1]), proxy_headers=False, lifespan="off", log_l
                 if time.monotonic() > deadline:
                     pytest.fail("Native notify server not ready")
                 time.sleep(0.05)
-            headers = {"X-Service-Key": KEY, "X-Forwarded-For": "127.0.0.2"}
+            headers = {
+                "X-Service-Key": KEY,
+                "X-Forwarded-For": "127.0.0.2",
+                "X-Real-IP": "127.0.0.2",
+            }
             assert proxy.post(PATH, headers=headers, json=body).status_code == 202
             assert (
                 proxy.post(
-                    PATH, headers={"X-Forwarded-For": "127.0.0.2"}, content=b"{"
+                    PATH,
+                    headers={k: v for k, v in headers.items() if k != "X-Service-Key"},
+                    content=b"{",
                 ).status_code
                 == 401
             )
-            for xff in ("127.0.0.3", "127.0.0.1", "unknown", "127.0.0.2,"):
+            for xff in (
+                "127.0.0.3",
+                "127.0.0.1",
+                "unknown",
+                "127.0.0.2,",
+                "127.0.0.2, 127.0.0.3",
+                "unknown, 127.0.0.2",
+            ):
                 assert (
                     proxy.post(
                         PATH, headers=headers | {"X-Forwarded-For": xff}, content=b"{"
+                    ).status_code
+                    == 403
+                )
+            conflicting = list(headers.items()) + [
+                ("X-Real-IP", "127.0.0.3"),
+                ("Forwarded", "for=unknown"),
+                ("Forwarded", "for=127.0.0.3"),
+            ]
+            assert proxy.post(PATH, headers=conflicting, json=body).status_code == 202
+            for duplicate in ("127.0.0.2", "127.0.0.3"):
+                assert (
+                    proxy.post(
+                        PATH,
+                        headers=conflicting + [("X-Forwarded-For", duplicate)],
+                        content=b"{",
                     ).status_code
                     == 403
                 )
@@ -444,3 +508,91 @@ def test_notify_openapi_and_dto_exports():
     assert operation["parameters"][0]["name"] == "X-Service-Key"
     assert operation["parameters"][0]["required"] is True
     assert set(operation["responses"]) == {"202", "401", "403", "422", "503"}
+
+
+@pytest.mark.parametrize("peer", [None, ("invalid", 1), ("fe80::1%eth0", 1)])
+def test_missing_or_invalid_socket_denied(peer):
+    request = Request({"type": "http", "client": peer, "headers": []})
+    with pytest.raises(ValueError):
+        resolve_peer(request, networks("127.0.0.1/32"))
+
+
+@pytest.mark.parametrize(
+    "family",
+    ["x-real-ip", "forwarded", "x-client-ip", "true-client-ip", "cf-connecting-ip"],
+)
+@pytest.mark.parametrize("xff", [None, "192.0.2.1", "192.0.2.1, 192.0.2.2"])
+@pytest.mark.parametrize("peer", ["127.0.0.1", "192.0.2.3"])
+def test_other_families_neither_authorize_nor_invalidate(peer, xff, family):
+    headers = [(family.encode(), b"invalid"), (family.encode(), b"192.0.2.1")]
+    if xff is not None:
+        headers.append((b"x-forwarded-for", xff.encode()))
+    request = Request({"type": "http", "client": (peer, 1), "headers": headers})
+    expected = xff.split(", ")[-1] if xff and peer == "127.0.0.1" else peer
+    assert str(resolve_peer(request, networks("127.0.0.1/32"))) == expected
+
+
+@pytest.mark.parametrize(
+    "credentials,expected",
+    [
+        ({}, 401),
+        ({"Authorization": "Bearer admin", "Cookie": "access_token=admin"}, 401),
+        ({"X-Service-Key": "wrong"}, 401),
+        ({"X-Service-Key": KEY}, 422),
+    ],
+)
+def test_native_bundle_requires_dedicated_key_before_dto(
+    notify, monkeypatch, credentials, expected
+):
+    http, nats = notify
+    monkeypatch.setattr(settings, "trusted_proxy_cidrs", "127.0.0.1/32")
+    monkeypatch.setattr(settings, "callback_notify_allowed_cidrs", "192.0.2.1/32")
+    response = http.post(
+        PATH,
+        content=b"{",
+        headers=credentials
+        | {"X-Forwarded-For": "192.0.2.1", "X-Real-IP": "192.0.2.1"},
+    )
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
+    nats.publish.assert_not_awaited()
+
+
+async def test_native_http_response_waits_for_puback(notify, monkeypatch, body):
+    import httpx
+
+    _, nats = notify
+    monkeypatch.setattr(settings, "trusted_proxy_cidrs", "127.0.0.1/32")
+    monkeypatch.setattr(settings, "callback_notify_allowed_cidrs", "192.0.2.1/32")
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def publish(**kwargs):
+        started.set()
+        await release.wait()
+        return PubAck(stream="SITE_EVENTS", seq=1)
+
+    nats.publish.side_effect = publish
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://localhost"
+    ) as http:
+        task = asyncio.create_task(
+            http.post(
+                PATH,
+                json=body,
+                headers={
+                    "X-Service-Key": KEY,
+                    "X-Forwarded-For": "192.0.2.1",
+                    "X-Real-IP": "192.0.2.1",
+                },
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            assert not task.done()
+        finally:
+            release.set()
+            response = await asyncio.wait_for(task, 1)
+        assert response.status_code == 202
+        assert response.json()["event_id"] == body["event_id"]
+        assert response.headers["cache-control"] == "no-store"

@@ -53,9 +53,8 @@ def resolve_peer(request: Request, trusted: tuple[Network, ...]) -> Address:
     peer = address(request.client.host)
     if not contains(peer, trusted):
         return peer  # Untrusted forwarding data is never authoritative.
-    # Only XFF is supported. Conflicting families/duplicate headers are ambiguous.
-    if request.headers.getlist("forwarded") or request.headers.getlist("x-real-ip"):
-        raise ValueError("Ambiguous peer")
+    # Native proxies may add X-Real-IP alongside XFF. Only XFF is authoritative;
+    # all other forwarding families are ignored, never used as fallback.
     values = request.headers.getlist("x-forwarded-for")
     if not values:
         return peer
